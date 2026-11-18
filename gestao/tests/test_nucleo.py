@@ -500,3 +500,70 @@ def test_banco_antigo_ganha_coluna_nova(tmp_path):
     assert r.status_code == 302
     with app.app_context():
         assert db.get_db().execute("SELECT mes_seguinte FROM recorrencias").fetchone()[0] == 1
+
+
+# ---------------------------------------------------------------- receber com desconto ou em parte
+
+def _venda_a_receber(conn, preco_total_qtd=3):
+    pid, *_ = _brownie_com_ficha(conn)
+    estoque.registrar_producao(conn, D(-2), pid, 1)
+    whats = canal(conn, "WhatsApp")
+    vid = vendas.registrar_venda(conn, D(-1), whats["id"], [{"produto_id": pid, "quantidade": preco_total_qtd}],
+                                 cliente="Ana", recebido=False)
+    lid = conn.execute("SELECT id FROM lancamentos WHERE origem = 'venda' AND origem_id = ?", (vid,)).fetchone()[0]
+    return vid, lid
+
+
+def test_receber_com_desconto_vai_para_a_dre(conn):
+    vid, lid = _venda_a_receber(conn)                 # 3 × R$ 10
+    financeiro.baixar(conn, lid, D(), 2700, "desconto")
+    v = conn.execute("SELECT desconto FROM vendas WHERE id = ?", (vid,)).fetchone()
+    l = conn.execute("SELECT valor, pagamento FROM lancamentos WHERE id = ?", (lid,)).fetchone()
+    assert v["desconto"] == 300 and l["valor"] == 2700 and l["pagamento"] == D()
+    d = financeiro.dre_mes(conn, HOJE.year, HOJE.month) if D(-1)[:7] == D()[:7] else None
+    if d:
+        assert d["linha"]["deducao"]["total"] == -300 and d["linha"]["receita"]["total"] == 3000
+    with pytest.raises(ValueError):
+        financeiro.baixar(conn, lid, D(), 2700)         # já baixado
+
+
+def test_receber_em_parte_deixa_o_resto_pendente(alvo):
+    app = create_app(database=alvo, testing=True)
+    with app.app_context():
+        conn = db.get_db()
+        vid, lid = _venda_a_receber(conn)
+        conn.commit()
+    c = app.test_client()
+    r = c.post(f"/lancamentos/{lid}/baixar", data={"valor": "10,00", "data": D(), "modo": "parcial"})
+    assert r.status_code == 302
+    with app.app_context():
+        conn = db.get_db()
+        rows = conn.execute("SELECT valor, pagamento FROM lancamentos WHERE origem = 'venda' ORDER BY id").fetchall()
+        assert [(x["valor"], x["pagamento"]) for x in rows] == [(1000, D()), (2000, None)]
+        assert conn.execute("SELECT desconto FROM vendas").fetchone()[0] == 0
+    # a lista de vendas continua com uma linha por venda e mostra o que falta
+    html = c.get(f"/vendas/?mes={D(-1)[:7]}").data.decode()
+    assert html.count("Ana") == 1 and "falta R$ 20,00" in html
+    # valor maior que o da venda é recusado
+    resto = rows[1]
+    with app.app_context():
+        lid2 = db.get_db().execute("SELECT id FROM lancamentos WHERE pagamento IS NULL").fetchone()[0]
+    c.post(f"/lancamentos/{lid2}/baixar", data={"valor": "50,00", "data": D()})
+    with app.app_context():
+        assert db.get_db().execute("SELECT pagamento FROM lancamentos WHERE id = ?", (lid2,)).fetchone()[0] is None
+
+
+def test_desconto_do_fornecedor_baixa_o_custo_medio(conn):
+    choc = insumo(conn, "Chocolate")
+    cid = estoque.registrar_compra(conn, D(), [(choc, 1000, 6000)], conta_id=1, pago=False, vencimento=D(5))
+    lid = conn.execute("SELECT id FROM lancamentos WHERE origem = 'compra'").fetchone()[0]
+    financeiro.baixar(conn, lid, D(), 5400, "desconto")
+    assert conn.execute("SELECT custo_medio FROM insumos WHERE id = ?", (choc,)).fetchone()[0] == pytest.approx(5.4)
+    assert conn.execute("SELECT total FROM compras WHERE id = ?", (cid,)).fetchone()[0] == 5400
+
+
+def test_conta_manual_paga_com_juros(conn):
+    lid = financeiro.salvar_lancamento(conn, {"descricao": "Luz", "valor": 12000, "categoria_id": _cat(conn, "Energia elétrica"),
+                                              "competencia": D(), "vencimento": D(-2)})
+    financeiro.baixar(conn, lid, D(), 12500)
+    assert conn.execute("SELECT valor, pagamento FROM lancamentos WHERE id = ?", (lid,)).fetchone()[:] in ([12500, D()], (12500, D()))

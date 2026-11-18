@@ -20,9 +20,13 @@ def lista():
     filtro = " AND v.canal_id = ?" if canal_id else ""
     params = [ini, fim] + ([canal_id] if canal_id else [])
     rows = conn.execute(
-        "SELECT v.*, c.nome AS canal, l.pagamento AS recebido_em, l.vencimento AS receber_em "
+        "SELECT v.*, c.nome AS canal, "
+        "(SELECT MAX(pagamento) FROM lancamentos l WHERE l.origem = 'venda' AND l.origem_id = v.id) AS recebido_em, "
+        "(SELECT MIN(vencimento) FROM lancamentos l WHERE l.origem = 'venda' AND l.origem_id = v.id "
+        " AND l.pagamento IS NULL) AS receber_em, "
+        "(SELECT COALESCE(SUM(valor), 0) FROM lancamentos l WHERE l.origem = 'venda' AND l.origem_id = v.id "
+        " AND l.pagamento IS NULL) AS falta_receber "
         "FROM vendas v JOIN canais c ON c.id = v.canal_id "
-        "LEFT JOIN lancamentos l ON l.origem = 'venda' AND l.origem_id = v.id "
         f"WHERE v.data BETWEEN ? AND ?{filtro} ORDER BY v.data DESC, v.id DESC",
         params,
     ).fetchall()

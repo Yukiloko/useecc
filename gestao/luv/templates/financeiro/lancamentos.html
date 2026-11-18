@@ -84,7 +84,11 @@
             {% if not aporte_auto %}
             <form method="post" action="{{ url_for('financeiro.lancamento_pagar', lid=l.id) }}">
               {% if st == 'pago' %}<button class="btn ghost pq" title="Voltar para pendente">Desfazer</button>
-              {% else %}<button class="btn sec pq">{{ 'Receber' if l.tipo == 'entrada' else 'Pagar' }}</button>{% endif %}
+              {% else %}<button type="button" class="btn sec pq" data-abrir="dlg-baixar"
+                data-acao="{{ url_for('financeiro.lancamento_baixar', lid=l.id) }}"
+                data-set-titulo="{{ ('Receber · ' if l.tipo == 'entrada' else 'Pagar · ') ~ l.descricao }}"
+                data-set-valor="{{ (l.valor / 100)|num(2) }}" data-set-esperado="{{ l.valor }}"
+                data-set-tipo="{{ l.tipo }}" data-set-origem="{{ l.origem }}">{{ 'Receber' if l.tipo == 'entrada' else 'Pagar' }}</button>{% endif %}
             </form>
             {% endif %}
             {% if l.origem not in ('venda', 'compra', 'bolso') %}
@@ -102,6 +106,33 @@
     {{ vazio('Nada por aqui', 'Nenhum lançamento com esses filtros em ' ~ per.nome ~ '.', url_for('financeiro.lancamento_novo'), 'Novo lançamento') }}
   {% endif %}
 </div>
+<dialog id="dlg-baixar">
+  <form method="post" class="form">
+    <div>
+      <h2 data-campo="titulo">Receber</h2>
+      <p class="sub">Esperado: <b id="baixar-esperado-txt"></b></p>
+    </div>
+    <input type="hidden" data-campo="esperado" id="baixar-esperado">
+    <input type="hidden" data-campo="tipo" id="baixar-tipo">
+    <input type="hidden" data-campo="origem" id="baixar-origem">
+    <div class="campos">
+      <label class="campo"><span id="baixar-rot-valor">Valor recebido</span>
+        <div class="prefixo"><i>R$</i><input name="valor" data-campo="valor" id="baixar-valor" class="dinheiro" inputmode="decimal" required></div></label>
+      <label class="campo"><span>Data</span><input type="date" name="data" value="{{ hoje_iso }}" required></label>
+    </div>
+    <div id="baixar-menor" class="hidden">
+      <p style="font-size:14px;margin-bottom:10px">Faltam <b id="baixar-dif"></b>. O que aconteceu?</p>
+      <label class="check" style="margin-bottom:8px"><input type="radio" name="modo" value="desconto" checked> <span id="baixar-txt-desc">Dei desconto</span></label>
+      <label class="check"><input type="radio" name="modo" value="parcial"> <span id="baixar-txt-parc">Recebi só uma parte, o resto fica a receber</span></label>
+      <p class="dica" id="baixar-dica" style="font-size:12px;color:var(--text-3);margin-top:8px"></p>
+    </div>
+    <p id="baixar-maior" class="alerta laranja hidden" style="font-size:13px"></p>
+    <div class="rodape-form">
+      <button type="button" class="btn sec" data-fechar>Cancelar</button>
+      <button class="btn" id="baixar-ok">Confirmar</button>
+    </div>
+  </form>
+</dialog>
 {% endblock %}
 {% block scripts %}
 <script>
@@ -116,5 +147,41 @@ function syncLote() {
 chks.forEach(c => c.addEventListener('change', syncLote));
 const todos = document.getElementById('lote-todos');
 if (todos) todos.addEventListener('change', () => { chks.forEach(c => c.checked = todos.checked); syncLote(); });
+
+// Receber/Pagar: valor real, com desconto ou pagamento parcial
+(() => {
+  const dlg = document.getElementById('dlg-baixar');
+  const $ = id => document.getElementById(id);
+  function sync() {
+    const esperado = Number($('baixar-esperado').value) || 0;
+    const entrada = $('baixar-tipo').value === 'entrada';
+    const origem = $('baixar-origem').value;
+    const valor = Luv.centavos($('baixar-valor').value);
+    $('baixar-esperado-txt').textContent = Luv.brl(esperado);
+    $('baixar-rot-valor').textContent = entrada ? 'Valor recebido' : 'Valor pago';
+    $('baixar-txt-desc').textContent = entrada ? 'Dei desconto' : 'Ganhei desconto';
+    $('baixar-txt-parc').textContent = entrada ? 'Recebi só uma parte, o resto fica a receber' : 'Paguei só uma parte, o resto fica a pagar';
+    const menor = valor > 0 && valor < esperado;
+    const maior = valor > esperado;
+    $('baixar-menor').classList.toggle('hidden', !menor);
+    if (menor) {
+      $('baixar-dif').textContent = Luv.brl(esperado - valor);
+      const parcial = dlg.querySelector('input[name=modo]:checked').value === 'parcial';
+      $('baixar-dica').textContent = parcial ? 'Fica um novo lançamento pendente com o restante, no mesmo vencimento.'
+        : origem === 'venda' ? 'O desconto entra na venda e aparece em Descontos concedidos na DRE.'
+        : origem === 'compra' ? 'O desconto reduz o custo dos insumos dessa compra.'
+        : 'O lançamento passa a valer o que foi pago.';
+    }
+    const auto = origem === 'venda' || origem === 'compra';
+    $('baixar-maior').classList.toggle('hidden', !maior);
+    $('baixar-maior').textContent = auto
+      ? 'O valor é maior que o da ' + (origem === 'venda' ? 'venda' : 'compra') + '. Se houve acréscimo, lance a diferença à parte.'
+      : 'O lançamento passa a valer ' + Luv.brl(valor) + ' (juros, multa ou acréscimo).';
+    $('baixar-ok').disabled = auto && maior;
+  }
+  dlg.addEventListener('input', sync);
+  dlg.addEventListener('change', sync);
+  document.addEventListener('click', e => { if (e.target.closest('[data-abrir="dlg-baixar"]')) setTimeout(sync, 0); });
+})();
 </script>
 {% endblock %}

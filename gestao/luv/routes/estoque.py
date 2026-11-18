@@ -153,9 +153,13 @@ def movimentos():
 def compras():
     conn = get_db()
     rows = conn.execute(
-        "SELECT c.*, l.pagamento, l.vencimento, (SELECT COUNT(*) FROM compra_itens WHERE compra_id = c.id) AS n_itens, "
+        "SELECT c.*, (SELECT COUNT(*) FROM compra_itens WHERE compra_id = c.id) AS n_itens, "
+        "(SELECT MIN(vencimento) FROM lancamentos l WHERE l.origem = 'compra' AND l.origem_id = c.id "
+        " AND l.tipo = 'saida' AND l.pagamento IS NULL) AS vencimento, "
+        "(SELECT CASE WHEN COUNT(*) > 0 THEN MAX(pagamento) END FROM lancamentos l WHERE l.origem = 'compra' "
+        " AND l.origem_id = c.id AND l.tipo = 'saida') AS pagamento, "
         "(SELECT COUNT(*) FROM lancamentos a WHERE a.origem = 'compra' AND a.origem_id = c.id AND a.tipo = 'entrada') AS do_bolso "
-        "FROM compras c LEFT JOIN lancamentos l ON l.origem = 'compra' AND l.origem_id = c.id AND l.tipo = 'saida' "
+        "FROM compras c "
         "ORDER BY c.data DESC, c.id DESC LIMIT 200"
     ).fetchall()
     itens = {}

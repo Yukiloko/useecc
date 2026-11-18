@@ -6,7 +6,7 @@ from flask import Blueprint, Response, redirect, render_template, request, url_f
 
 from .. import charts
 from ..db import get_db
-from ..fmt import MESES, hoje, limites_mes
+from ..fmt import MESES, brl, hoje, limites_mes
 from ..services import financeiro as sf
 from ._util import (ErroFormulario, campo, data, dinheiro, erro, inteiro, ok,
                     periodo_ano, periodo_mes)
@@ -204,6 +204,30 @@ def lancamento_pagar(lid):
             conn.execute("UPDATE lancamentos SET pagamento = ? WHERE id = ?", (hoje().isoformat(), lid))
             ok("Recebido." if l["tipo"] == "entrada" else "Pago.")
         conn.commit()
+    return redirect(request.referrer or url_for("financeiro.lancamentos"))
+
+
+@bp.route("/lancamentos/<int:lid>/baixar", methods=["POST"])
+def lancamento_baixar(lid):
+    """Receber/Pagar com data e valor reais (desconto ou pagamento parcial)."""
+    conn = get_db()
+    try:
+        quando = data("data", hoje().isoformat(), obrigatorio=False) or hoje().isoformat()
+        valor = dinheiro("valor", None)
+        modo = request.form.get("modo", "desconto")
+        l = conn.execute("SELECT valor, tipo FROM lancamentos WHERE id = ?", (lid,)).fetchone()
+        sf.baixar(conn, lid, quando, valor, modo)
+        conn.commit()
+        verbo = "Recebido" if l and l["tipo"] == "entrada" else "Pago"
+        if l and valor is not None and valor < l["valor"]:
+            falta = l["valor"] - valor
+            ok(f"{verbo} {brl(valor)}. " + (f"Restam {brl(falta)} a {'receber' if l['tipo'] == 'entrada' else 'pagar'}."
+                                            if modo == "parcial" else f"Desconto de {brl(falta)} registrado."))
+        else:
+            ok(f"{verbo}.")
+    except (ErroFormulario, ValueError) as e:
+        conn.rollback()
+        erro(e)
     return redirect(request.referrer or url_for("financeiro.lancamentos"))
 
 

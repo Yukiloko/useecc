@@ -44,7 +44,7 @@
             <td class="num">{{ v.bruto|brl }}</td>
             <td class="num muted">{{ v.comissao|brl if v.comissao else '—' }}</td>
             <td class="num">{{ (v.bruto - v.desconto - v.comissao)|brl }}</td>
-            <td>{% if v.recebido_em %}<span class="pill pago">Recebido</span>{% elif v.receber_em %}<span class="pill {{ 'atrasado' if v.receber_em < hoje_iso else '' }}">{{ v.receber_em|data_curta }}</span>{% else %}—{% endif %}</td>
+            <td>{% if v.receber_em %}<span class="pill {{ 'atrasado' if v.receber_em < hoje_iso else '' }}">{{ v.receber_em|data_curta }}</span>{% if v.recebido_em %}<span class="sub">falta {{ v.falta_receber|brl }}</span>{% endif %}{% elif v.recebido_em %}<span class="pill pago">Recebido</span>{% else %}—{% endif %}</td>
             <td class="acoes-linha">
               <form method="post" action="{{ url_for('vendas.excluir', venda_id=v.id) }}" data-confirmar="Excluir esta venda? O estoque e o caixa serão estornados.">
                 <button class="btn-x" title="Excluir">×</button>

@@ -142,6 +142,64 @@ def acertar_saldo(conn, conta_id, saldo_real, data_iso=None):
     return novo
 
 
+def baixar(conn, lancamento_id, data, valor=None, modo="desconto"):
+    """Paga ou recebe um lançamento pendente, com o valor que de fato entrou ou saiu.
+
+    valor menor que o esperado:
+      modo "desconto": a diferença vira desconto. Numa venda, soma ao desconto da venda
+        (aparece em Descontos concedidos na DRE); numa compra, reduz o custo dos insumos
+        daquela compra; nos demais, o lançamento passa a valer o que foi pago.
+      modo "parcial": registra a parte paga e cria outro lançamento pendente com o restante.
+    valor maior (juros, multa): só em lançamentos manuais; o lançamento passa a valer o pago.
+    """
+    l = conn.execute("SELECT * FROM lancamentos WHERE id = ?", (lancamento_id,)).fetchone()
+    if l is None:
+        raise ValueError("Lançamento não encontrado.")
+    if l["pagamento"]:
+        raise ValueError("Esse lançamento já está baixado.")
+    valor = l["valor"] if valor is None else valor
+    if valor <= 0:
+        raise ValueError("Informe o valor que foi pago ou recebido.")
+    diferenca = l["valor"] - valor
+    automatico = l["origem"] in ("venda", "compra")
+
+    if diferenca < 0 and automatico:
+        raise ValueError("O valor é maior que o da venda ou compra. Se houve acréscimo, lance a diferença à parte.")
+    if diferenca > 0 and modo == "parcial":
+        conn.execute("UPDATE lancamentos SET valor = ?, pagamento = ? WHERE id = ?", (valor, data, lancamento_id))
+        conn.execute(
+            "INSERT INTO lancamentos (descricao, valor, tipo, categoria_id, conta_id, competencia, vencimento, "
+            "origem, origem_id, observacao) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (f"{l['descricao']} · restante", diferenca, l["tipo"], l["categoria_id"], l["conta_id"],
+             l["competencia"], l["vencimento"], l["origem"], l["origem_id"], l["observacao"]),
+        )
+        return
+    if diferenca > 0 and l["origem"] == "venda":
+        conn.execute("UPDATE vendas SET desconto = desconto + ? WHERE id = ?", (diferenca, l["origem_id"]))
+    elif diferenca > 0 and l["origem"] == "compra":
+        _desconto_na_compra(conn, l["origem_id"], diferenca)
+    conn.execute("UPDATE lancamentos SET valor = ?, pagamento = ? WHERE id = ?", (valor, data, lancamento_id))
+
+
+def _desconto_na_compra(conn, compra_id, desconto):
+    """Reparte o desconto entre os itens da compra e refaz o custo médio dos insumos."""
+    from . import estoque
+
+    total = conn.execute("SELECT total FROM compras WHERE id = ?", (compra_id,)).fetchone()[0]
+    if not total:
+        return
+    fator = (total - desconto) / total
+    for it in conn.execute("SELECT * FROM compra_itens WHERE compra_id = ?", (compra_id,)).fetchall():
+        conn.execute("UPDATE compra_itens SET valor = ? WHERE id = ?", (round(it["valor"] * fator), it["id"]))
+        conn.execute(
+            "UPDATE movimentos SET custo_unitario = custo_unitario * ? "
+            "WHERE origem = 'compra' AND origem_id = ? AND item = 'insumo' AND item_id = ?",
+            (fator, compra_id, it["insumo_id"]),
+        )
+        estoque.recalcular(conn, "insumo", it["insumo_id"])
+    conn.execute("UPDATE compras SET total = total - ? WHERE id = ?", (desconto, compra_id))
+
+
 # ---------------------------------------------------------------- pago do bolso
 
 def categoria_aporte(conn):

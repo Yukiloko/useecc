@@ -14,7 +14,7 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from flask import current_app, g
 
 SCHEMA = Path(__file__).with_name("schema.sql")
-TABELAS_SEM_ID = {"config", "ficha_tecnica"}
+TABELAS_SEM_ID = {"config", "ficha_tecnica", "produto_componentes"}
 
 
 def eh_postgres(alvo):
@@ -66,6 +66,8 @@ def garantir_coluna(conn, tabela, coluna, definicao):
 
 def migrar(conn):
     garantir_coluna(conn, "recorrencias", "mes_seguinte", "INTEGER NOT NULL DEFAULT 0")
+    garantir_coluna(conn, "produtos", "montado", "INTEGER NOT NULL DEFAULT 0")
+    conn.execute("UPDATE produtos SET montado = 1 WHERE sabores_por_kit > 0 AND montado = 0")
 
 
 def get_db():

@@ -567,3 +567,61 @@ def test_conta_manual_paga_com_juros(conn):
                                               "competencia": D(), "vencimento": D(-2)})
     financeiro.baixar(conn, lid, D(), 12500)
     assert conn.execute("SELECT valor, pagamento FROM lancamentos WHERE id = ?", (lid,)).fetchone()[:] in ([12500, D()], (12500, D()))
+
+
+# ---------------------------------------------------------------- produtos montados com brownies fixos (torta)
+
+def _torta(conn):
+    """Fornada Tradicional rende 25 (custo R$ 2,30 cada); torta = 16 Tradicional + 100 g de cobertura."""
+    pid, choc, emb = _brownie_com_ficha(conn)
+    conn.execute("UPDATE produtos SET rendimento = 25 WHERE id = ?", (pid,))
+    estoque.salvar_ficha(conn, pid, [(choc, 625), (emb, 25)])          # 625 g × 6 + 25 × 50 = 5000 → R$ 2,00 cada
+    cob = insumo(conn, "Cobertura de brigadeiro")
+    estoque.registrar_compra(conn, D(-3), [(cob, 1000, 4000)])          # R$ 40/kg
+    tid = conn.execute("INSERT INTO produtos (nome, preco, montado) VALUES ('Torta de Natal', 9900, 1)").lastrowid
+    estoque.salvar_componentes(conn, tid, [(pid, 16)])
+    estoque.salvar_ficha(conn, tid, [(cob, 100)])
+    estoque.registrar_compra(conn, D(-3), [(choc, 1000, 6000)])
+    estoque.registrar_producao(conn, D(-2), pid, 1)                     # +25 Tradicional
+    return pid, tid, cob
+
+
+def test_torta_baixa_16_brownies_e_a_cobertura(conn):
+    pid, tid, cob = _torta(conn)
+    assert estoque.custo_teorico(conn, tid) == pytest.approx(16 * 200 + 100 * 4.0)
+    vid = vendas.registrar_venda(conn, D(), canal(conn, "WhatsApp")["id"], [{"produto_id": tid, "quantidade": 1}])
+    v = conn.execute("SELECT * FROM vendas WHERE id = ?", (vid,)).fetchone()
+    assert v["bruto"] == 9900 and v["cmv"] == 16 * 200 + 400 and v["unidades"] == 16
+    assert conn.execute("SELECT estoque FROM produtos WHERE id = ?", (pid,)).fetchone()[0] == 9   # sobram 9 unitários
+    assert conn.execute("SELECT estoque FROM insumos WHERE id = ?", (cob,)).fetchone()[0] == 900
+    with pytest.raises(ValueError):
+        estoque.registrar_producao(conn, D(), tid, 1)                   # torta não é produzida em lote
+    vendas.excluir_venda(conn, vid)
+    assert conn.execute("SELECT estoque FROM produtos WHERE id = ?", (pid,)).fetchone()[0] == 25
+
+
+def test_componente_precisa_ser_brownie_de_lote(conn):
+    pid, tid, _ = _torta(conn)
+    dupla = produto(conn, "Dupla")
+    with pytest.raises(ValueError):
+        estoque.salvar_componentes(conn, tid, [(dupla["id"], 1)])
+
+
+def test_torta_pelo_formulario(alvo):
+    app = create_app(database=alvo, testing=True)
+    c = app.test_client()
+    with app.app_context():
+        conn = db.get_db()
+        trad = produto(conn, "Tradicional")["id"]
+        assert produto(conn, "Dupla")["montado"] == 1 and produto(conn, "Tradicional")["montado"] == 0
+    r = c.post("/produtos/novo", data={"nome": "Torta de Natal", "preco": "99,00", "eh_kit": "1", "sabores_por_kit": "0",
+                                       "comp_produto": [str(trad)], "comp_qtd": ["16"]})
+    assert r.status_code == 302
+    with app.app_context():
+        t = produto(db.get_db(), "Torta de Natal")
+        assert t["montado"] == 1 and t["sabores_por_kit"] == 0
+        assert estoque.componentes(db.get_db(), t["id"]) == [{"id": trad, "nome": "Tradicional", "quantidade": 16}]
+    html = c.get("/produtos").data.decode()
+    assert "16 Tradicional" in html
+    assert "Torta de Natal" not in c.get("/producao").data.decode()
+    assert c.get(f"/produtos/{t['id']}").status_code == 200

@@ -59,7 +59,7 @@
 <template id="tpl-item">
   <div class="item-linha venda-linha" data-item>
     <select name="item_produto" data-produto><option value="">Escolha…</option>
-      {% for p in produtos %}<option value="{{ p.id }}">{{ p.nome }}{% if p.sabores_por_kit %} · kit com {{ p.sabores_por_kit }}{% endif %}</option>{% endfor %}
+      {% for p in produtos %}<option value="{{ p.id }}">{{ p.nome }}{% if p.sabores_por_kit %} · escolha {{ p.sabores_por_kit }} sabores{% endif %}</option>{% endfor %}
     </select>
     <input name="item_qtd" class="num" inputmode="decimal" value="1" data-qtd>
     <div class="prefixo"><i>R$</i><input name="item_preco" class="dinheiro" inputmode="decimal" data-preco></div>
@@ -75,7 +75,7 @@
 <script>
 const DADOS = {{ dados_json|safe }};
 const prod = Object.fromEntries(DADOS.produtos.map(p => [p.id, p]));
-const sabores = DADOS.produtos.filter(p => !p.kit);
+const sabores = DADOS.produtos.filter(p => !p.montado);
 const canais = Object.fromEntries(DADOS.canais.map(c => [c.id, c]));
 const $ = s => document.querySelector(s);
 const itens = $('#itens');
@@ -123,7 +123,7 @@ function recalcular() {
     const sels = [...n.querySelectorAll('[data-sabores] select')];
     n.querySelector('[data-sabores-campo]').value = sels.map(s => s.value).join(',');
     if (p) {
-      if (p.kit) cmv += q * sels.reduce((t, s) => t + (prod[s.value]?.custo || 0), 0);
+      if (p.kit) cmv += q * (p.custo + sels.reduce((t, s) => t + (prod[s.value]?.custo || 0), 0));
       else cmv += q * p.custo;
     }
   });

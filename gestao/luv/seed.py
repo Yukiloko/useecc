@@ -63,8 +63,8 @@ def base(conn, empresa="LUV Brownies", commit=True):
     )
     for nome, preco, kit in CARDAPIO:
         conn.execute(
-            "INSERT INTO produtos (nome, preco, rendimento, sabores_por_kit) VALUES (?, ?, ?, ?)",
-            (nome, preco, 1, kit),
+            "INSERT INTO produtos (nome, preco, rendimento, sabores_por_kit, montado) VALUES (?, ?, ?, ?, ?)",
+            (nome, preco, 1, kit, 1 if kit else 0),
         )
     set_config(conn, "inicializado", "1")
     if commit:

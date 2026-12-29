@@ -60,12 +60,15 @@ def ler_qtd(q):
 
 
 def _contexto_form(conn):
-    produtos = conn.execute("SELECT * FROM produtos WHERE ativo = 1 ORDER BY sabores_por_kit, nome").fetchall()
+    produtos = conn.execute("SELECT * FROM produtos WHERE ativo = 1 ORDER BY montado, nome").fetchall()
     canais = conn.execute("SELECT * FROM canais WHERE ativo = 1 ORDER BY id").fetchall()
     dados = {
         "produtos": [
-            {"id": p["id"], "nome": p["nome"], "preco": p["preco"], "kit": p["sabores_por_kit"],
-             "estoque": p["estoque"], "custo": round(estoque.custo_unitario_produto(conn, p["id"]))}
+            {"id": p["id"], "nome": p["nome"], "preco": p["preco"], "kit": p["sabores_por_kit"], "montado": p["montado"],
+             "estoque": p["estoque"],
+             # nos kits, o custo dos sabores escolhidos é somado na tela; aqui vai só a parte fixa
+             "custo": round(estoque.custo_unitario_produto(conn, p["id"])
+                            - (estoque.custo_sabores_medio(conn) * p["sabores_por_kit"] if p["sabores_por_kit"] else 0))}
             for p in produtos
         ],
         "canais": [

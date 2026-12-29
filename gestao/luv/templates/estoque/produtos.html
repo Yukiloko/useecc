@@ -20,14 +20,14 @@
     {% for p in produtos %}
       <tr class="{{ 'muted' if not p.ativo }}">
         <td><a href="{{ url_for('estoque.produto_form', pid=p.id) }}" style="color:inherit;font-weight:500">{{ p.nome }}</a>
-          <span class="sub">{% if p.sabores_por_kit %}Kit com {{ p.sabores_por_kit }} sabores{% else %}Rende {{ p.rendimento|num }} por receita{% endif %}{% if not p.tem_ficha %} · <span class="neg">sem ficha técnica</span>{% endif %}{% if not p.ativo %} · arquivado{% endif %}</span></td>
+          <span class="sub">{% if p.montado %}Montado na venda{% for c in p.componentes %} · {{ c.quantidade|num }} {{ c.nome }}{% endfor %}{% if p.sabores_por_kit %} · {{ p.sabores_por_kit }} sabores à escolha{% endif %}{% else %}Rende {{ p.rendimento|num }} por receita{% endif %}{% if not p.tem_ficha %} · <span class="neg">sem ficha técnica</span>{% endif %}{% if not p.ativo %} · arquivado{% endif %}</span></td>
         <td class="num">{{ p.preco|brl }}</td>
-        <td class="num">{{ p.custo|round|int|brl if p.custo else '—' }}{% if p.custo_medio and p.teorico and not p.sabores_por_kit and ((p.custo_medio - p.teorico)|abs) / p.teorico > 0.05 %}<span class="sub">ficha hoje {{ p.teorico|round|int|brl }}</span>{% endif %}</td>
+        <td class="num">{{ p.custo|round|int|brl if p.custo else '—' }}{% if p.custo_medio and p.teorico and not p.montado and ((p.custo_medio - p.teorico)|abs) / p.teorico > 0.05 %}<span class="sub">ficha hoje {{ p.teorico|round|int|brl }}</span>{% endif %}</td>
         <td class="num">{{ p.markup|num(1) ~ '×' if p.markup else '—' }}</td>
         {% for m in p.margens %}
           <td class="num {{ 'neg' if m.lucro < 0 }}">{% if p.custo %}{{ m.lucro|round|int|brl }}<span class="sub">{{ m.pct|pct(0) }}</span>{% else %}<span class="muted">—</span>{% endif %}</td>
         {% endfor %}
-        <td class="num">{{ '—' if p.sabores_por_kit else (p.estoque|num ~ ' un') }}</td>
+        <td class="num">{{ '—' if p.montado else (p.estoque|num ~ ' un') }}</td>
       </tr>
     {% endfor %}
     </tbody>

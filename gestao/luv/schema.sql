@@ -88,6 +88,8 @@ CREATE TABLE IF NOT EXISTS produtos (
     preco INTEGER NOT NULL DEFAULT 0,
     rendimento REAL NOT NULL DEFAULT 1,
     sabores_por_kit INTEGER NOT NULL DEFAULT 0,
+    -- 1: montado na venda (kits, tortas); não é produzido em lote nem tem estoque próprio
+    montado INTEGER NOT NULL DEFAULT 0,
     estoque REAL NOT NULL DEFAULT 0,
     custo_medio REAL NOT NULL DEFAULT 0,
     ativo INTEGER NOT NULL DEFAULT 1
@@ -99,6 +101,14 @@ CREATE TABLE IF NOT EXISTS ficha_tecnica (
     insumo_id INTEGER NOT NULL REFERENCES insumos(id),
     quantidade REAL NOT NULL,
     PRIMARY KEY (produto_id, insumo_id)
+);
+
+-- produtos prontos que entram fixos num produto montado (ex.: Torta = 16 Tradicional)
+CREATE TABLE IF NOT EXISTS produto_componentes (
+    produto_id INTEGER NOT NULL REFERENCES produtos(id) ON DELETE CASCADE,
+    componente_id INTEGER NOT NULL REFERENCES produtos(id),
+    quantidade REAL NOT NULL,
+    PRIMARY KEY (produto_id, componente_id)
 );
 
 CREATE TABLE IF NOT EXISTS movimentos (

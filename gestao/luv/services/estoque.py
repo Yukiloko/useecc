@@ -116,32 +116,60 @@ def ficha(conn, produto_id):
     return [LinhaFicha(r["insumo_id"], r["nome"], r["unidade"], r["quantidade"], r["custo_medio"]) for r in rows]
 
 
+def componentes(conn, produto_id):
+    """Produtos prontos que entram fixos num produto montado: [{id, nome, quantidade}]."""
+    return [dict(r) for r in conn.execute(
+        "SELECT c.componente_id AS id, p.nome, c.quantidade FROM produto_componentes c "
+        "JOIN produtos p ON p.id = c.componente_id WHERE c.produto_id = ? ORDER BY p.nome",
+        (produto_id,),
+    )]
+
+
+def salvar_componentes(conn, produto_id, linhas):
+    """linhas: [(componente_id, quantidade)]. Só produtos feitos em lote podem ser componentes."""
+    conn.execute("DELETE FROM produto_componentes WHERE produto_id = ?", (produto_id,))
+    somados = {}
+    for cid, q in linhas:
+        if cid and q and q > 0 and cid != produto_id:
+            somados[cid] = somados.get(cid, 0) + q
+    for cid, q in somados.items():
+        c = conn.execute("SELECT montado FROM produtos WHERE id = ?", (cid,)).fetchone()
+        if c is None or c["montado"]:
+            raise ValueError("Só brownies produzidos em lote podem entrar como componentes.")
+        conn.execute("INSERT INTO produto_componentes (produto_id, componente_id, quantidade) VALUES (?, ?, ?)",
+                     (produto_id, cid, q))
+
+
+def custo_sabores_medio(conn):
+    """Custo médio de um brownie entre os sabores ativos (usado na estimativa dos kits)."""
+    sabores = conn.execute("SELECT id FROM produtos WHERE ativo = 1 AND montado = 0").fetchall()
+    custos = [custo_unitario_produto(conn, s["id"]) for s in sabores]
+    custos = [c for c in custos if c > 0]
+    return sum(custos) / len(custos) if custos else 0
+
+
 def custo_teorico(conn, produto_id):
     """Custo por unidade pela ficha técnica, com o custo médio atual dos insumos.
 
-    Para kits, soma a embalagem e o custo médio dos sabores (média dos sabores ativos).
+    Produtos montados (kits, tortas): insumos da ficha (por unidade) + brownies fixos pelo
+    custo de cada um + sabores à escolha pela média dos sabores ativos.
     """
     p = conn.execute("SELECT * FROM produtos WHERE id = ?", (produto_id,)).fetchone()
-    linhas = ficha(conn, produto_id)
-    custo_ficha = sum(l.custo for l in linhas)
-    if p["sabores_por_kit"]:
-        sabores = conn.execute(
-            "SELECT id FROM produtos WHERE ativo = 1 AND sabores_por_kit = 0"
-        ).fetchall()
-        custos = [custo_unitario_produto(conn, s["id"]) for s in sabores]
-        custos = [c for c in custos if c > 0]
-        medio = sum(custos) / len(custos) if custos else 0
-        return custo_ficha + medio * p["sabores_por_kit"]
+    custo_ficha = sum(l.custo for l in ficha(conn, produto_id))
+    if p["montado"]:
+        fixos = sum(c["quantidade"] * custo_unitario_produto(conn, c["id"]) for c in componentes(conn, produto_id))
+        sabores = custo_sabores_medio(conn) * p["sabores_por_kit"] if p["sabores_por_kit"] else 0
+        return custo_ficha + fixos + sabores
     return custo_ficha / (p["rendimento"] or 1)
 
 
 def custo_unitario_produto(conn, produto_id):
     """Custo médio real se já houve produção; senão o teórico da ficha."""
-    p = conn.execute("SELECT custo_medio, sabores_por_kit, rendimento FROM produtos WHERE id = ?", (produto_id,)).fetchone()
-    if p["custo_medio"] > 0 and not p["sabores_por_kit"]:
-        return p["custo_medio"]
-    if p["sabores_por_kit"]:
+    p = conn.execute("SELECT custo_medio, montado, rendimento FROM produtos WHERE id = ?", (produto_id,)).fetchone()
+    if p["montado"]:
         return custo_teorico(conn, produto_id)
+    if p["custo_medio"] > 0:
+        return p["custo_medio"]
     return sum(l.custo for l in ficha(conn, produto_id)) / (p["rendimento"] or 1)
 
 
@@ -230,8 +258,8 @@ def registrar_producao(conn, data, produto_id, lotes, observacao=None, forcar=Fa
     p = conn.execute("SELECT * FROM produtos WHERE id = ?", (produto_id,)).fetchone()
     if p is None:
         raise ValueError("Produto não encontrado.")
-    if p["sabores_por_kit"]:
-        raise ValueError("Kits são montados na venda, não na produção.")
+    if p["montado"]:
+        raise ValueError("Esse produto é montado na venda (kit ou torta), não na produção.")
     if not lotes or lotes <= 0:
         raise ValueError("Informe quantas receitas foram feitas.")
     req = necessidade(conn, produto_id, lotes)

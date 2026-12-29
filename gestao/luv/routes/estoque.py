@@ -38,7 +38,7 @@ def insumos():
         "alerta": sum(1 for r in todos if r["status"] != "ok"),
     }
     produtos = conn.execute(
-        "SELECT * FROM produtos WHERE ativo = 1 AND sabores_por_kit = 0 ORDER BY nome"
+        "SELECT * FROM produtos WHERE ativo = 1 AND montado = 0 ORDER BY nome"
     ).fetchall()
     resumo["valor_produtos"] = sum(max(p["estoque"], 0) * p["custo_medio"] for p in produtos)
     inativos = conn.execute("SELECT COUNT(*) FROM insumos WHERE ativo = 0").fetchone()[0]
@@ -246,7 +246,7 @@ def producao():
         except (ErroFormulario, ValueError) as e:
             conn.rollback()
             erro(e)
-    produtos = conn.execute("SELECT * FROM produtos WHERE ativo = 1 AND sabores_por_kit = 0 ORDER BY nome").fetchall()
+    produtos = conn.execute("SELECT * FROM produtos WHERE ativo = 1 AND montado = 0 ORDER BY nome").fetchall()
     fichas = {}
     for p in produtos:
         fichas[p["id"]] = {
@@ -278,7 +278,7 @@ def produtos():
     conn = get_db()
     canais = conn.execute("SELECT * FROM canais WHERE ativo = 1 ORDER BY id").fetchall()
     lista = []
-    for p in conn.execute("SELECT * FROM produtos ORDER BY ativo DESC, sabores_por_kit, nome"):
+    for p in conn.execute("SELECT * FROM produtos ORDER BY ativo DESC, montado, nome"):
         custo = se.custo_unitario_produto(conn, p["id"])
         teorico = se.custo_teorico(conn, p["id"])
         tem_ficha = conn.execute("SELECT 1 FROM ficha_tecnica WHERE produto_id = ?", (p["id"],)).fetchone() is not None
@@ -287,7 +287,10 @@ def produtos():
             taxa = p["preco"] * (c["comissao_pct"] + c["taxa_pagamento_pct"]) / 100 + c["taxa_fixa"]
             lucro = p["preco"] - taxa - custo
             margens.append({"canal": c["nome"], "lucro": lucro, "pct": lucro / p["preco"] if p["preco"] else None})
+        comps = se.componentes(conn, p["id"]) if p["montado"] else []
+        tem_ficha = tem_ficha or bool(comps) or bool(p["sabores_por_kit"])
         lista.append({**dict(p), "custo": custo, "teorico": teorico, "tem_ficha": tem_ficha, "margens": margens,
+                      "componentes": comps,
                       "markup": p["preco"] / custo if custo else None})
     return render_template("estoque/produtos.html", produtos=lista, canais=canais)
 
@@ -303,15 +306,22 @@ def produto_form(pid=None):
             if not nome:
                 raise ErroFormulario("Dê um nome ao produto.")
             preco = dinheiro("preco", 0)
-            kit = int(inteiro("sabores_por_kit", 0) or 0) if request.form.get("eh_kit") == "1" else 0
-            rendimento = 1 if kit else (numero("rendimento", 1) or 1)
+            montado = 1 if request.form.get("eh_kit") == "1" else 0
+            kit = max(0, int(inteiro("sabores_por_kit", 0) or 0)) if montado else 0
+            rendimento = 1 if montado else (numero("rendimento", 1) or 1)
             ativo = 0 if request.form.get("inativo") else 1
+            if p and montado and not p["montado"]:
+                em_uso = conn.execute(
+                    "SELECT 1 FROM movimentos WHERE item = 'produto' AND item_id = ? AND tipo IN ('producao', 'inicial') LIMIT 1",
+                    (pid,)).fetchone()
+                if em_uso:
+                    raise ErroFormulario("Esse produto já tem produção registrada; crie um produto novo para o kit ou torta.")
             if p:
-                conn.execute("UPDATE produtos SET nome=?, preco=?, rendimento=?, sabores_por_kit=?, ativo=? WHERE id=?",
-                             (nome, preco, rendimento, kit, ativo, pid))
+                conn.execute("UPDATE produtos SET nome=?, preco=?, rendimento=?, sabores_por_kit=?, montado=?, ativo=? WHERE id=?",
+                             (nome, preco, rendimento, kit, montado, ativo, pid))
             else:
-                pid = conn.execute("INSERT INTO produtos (nome, preco, rendimento, sabores_por_kit) VALUES (?, ?, ?, ?)",
-                                   (nome, preco, rendimento, kit)).lastrowid
+                pid = conn.execute("INSERT INTO produtos (nome, preco, rendimento, sabores_por_kit, montado) VALUES (?, ?, ?, ?, ?)",
+                                   (nome, preco, rendimento, kit, montado)).lastrowid
             linhas = []
             ids = request.form.getlist("ficha_insumo")
             qtds = request.form.getlist("ficha_qtd")
@@ -320,19 +330,34 @@ def produto_form(pid=None):
                     q = numero("_", origem={"_": qtds[i] if i < len(qtds) else ""})
                     linhas.append((int(iid), q))
             se.salvar_ficha(conn, pid, linhas)
+            comps = []
+            if montado:
+                for i, cid in enumerate(request.form.getlist("comp_produto")):
+                    if cid:
+                        q = numero("_", origem={"_": (request.form.getlist("comp_qtd") + [""] * 99)[i]})
+                        comps.append((int(cid), q))
+            se.salvar_componentes(conn, pid, comps)
+            if montado and not comps and not kit and not linhas:
+                raise ErroFormulario("Um produto montado precisa de brownies fixos, sabores à escolha ou insumos.")
             conn.commit()
             ok("Produto salvo.")
             return redirect(url_for("estoque.produto_form", pid=pid))
-        except ErroFormulario as e:
+        except (ErroFormulario, ValueError) as e:
             conn.rollback()
             erro(e)
+            p = conn.execute("SELECT * FROM produtos WHERE id = ?", (pid,)).fetchone() if pid else None
     insumos = conn.execute("SELECT * FROM insumos WHERE ativo = 1 ORDER BY categoria, nome").fetchall()
     ficha = se.ficha(conn, pid) if p else []
     custo_lote = sum(l.custo for l in ficha)
     dados = [{"id": i["id"], "nome": i["nome"], "unidade": i["unidade"], "custo": i["custo_medio"]} for i in insumos]
     canais = conn.execute("SELECT * FROM canais WHERE ativo = 1 ORDER BY id").fetchall()
+    brownies = [{"id": b["id"], "nome": b["nome"], "custo": se.custo_unitario_produto(conn, b["id"])}
+                for b in conn.execute("SELECT * FROM produtos WHERE ativo = 1 AND montado = 0 ORDER BY nome")
+                if b["id"] != pid]
     return render_template(
         "estoque/produto_form.html", p=p, ficha=ficha, insumos=insumos, custo_lote=custo_lote,
+        componentes=se.componentes(conn, pid) if p else [], brownies=brownies,
+        brownies_json=json.dumps(brownies), custo_sabor_medio=se.custo_sabores_medio(conn),
         custo_unit=se.custo_unitario_produto(conn, pid) if p else 0,
         teorico=se.custo_teorico(conn, pid) if p else 0,
         dados_json=json.dumps(dados),

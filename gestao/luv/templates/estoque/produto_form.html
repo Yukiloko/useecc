@@ -2,13 +2,14 @@
 {% from "_macros.html" import dinheiro %}
 {% block titulo %}{{ p.nome if p else 'Novo produto' }}{% endblock %}
 {% block conteudo %}
+{% set montado = p and p.montado %}
 <header class="cabecalho">
   <div>
     <h1>{{ p.nome if p else 'Novo produto' }}</h1>
-    <p class="sub">{% if p and p.sabores_por_kit %}Kit: na venda você escolhe os sabores, que saem do estoque de brownies prontos. A ficha abaixo é só a embalagem do kit.{% else %}A ficha técnica é a receita de um lote. O custo por unidade é o custo do lote dividido pelo rendimento.{% endif %}</p>
+    <p class="sub" id="sub-produto">{% if montado %}Montado na venda: os brownies prontos e os insumos abaixo saem do estoque a cada unidade vendida.{% else %}A ficha técnica é a receita de um lote. O custo por unidade é o custo do lote dividido pelo rendimento.{% endif %}</p>
   </div>
   <div class="acoes">
-    {% if p and not p.sabores_por_kit %}<button class="btn sec" data-abrir="dlg-ajuste" data-acao="{{ url_for('estoque.ajustar', item='produto', item_id=p.id) }}" data-set-nome="{{ p.nome }}" data-set-unidade="un" data-set-atual="{{ p.estoque|num }} un">Ajustar estoque</button>{% endif %}
+    {% if p and not montado %}<button class="btn sec" data-abrir="dlg-ajuste" data-acao="{{ url_for('estoque.ajustar', item='produto', item_id=p.id) }}" data-set-nome="{{ p.nome }}" data-set-unidade="un" data-set-atual="{{ p.estoque|num }} un">Ajustar estoque</button>{% endif %}
     <a class="btn sec" href="{{ url_for('estoque.produtos') }}">Voltar</a>
   </div>
 </header>
@@ -19,12 +20,25 @@
       <label class="campo span-2"><span>Nome</span><input name="nome" value="{{ p.nome if p else '' }}" required></label>
       {{ dinheiro('preco', p.preco if p else none, 'Preço de venda') }}
     </div>
-    <div class="campos">
-      <label class="switch"><input type="checkbox" name="eh_kit" value="1" id="eh-kit" {{ 'checked' if p and p.sabores_por_kit }}><i></i><span>É um kit (Dupla, Caixa Presente)</span></label>
+    <div class="campo">
+      <label class="switch"><input type="checkbox" name="eh_kit" value="1" id="eh-kit" {{ 'checked' if montado }}><i></i><span>Montado na venda (kit, torta, caixa)</span></label>
+      <span class="dica">Ligado: não é produzido em lote. Na venda, usa brownies prontos do estoque mais os insumos da ficha.</span>
     </div>
-    <div class="campos">
-      <label class="campo" id="campo-rend"><span>Rendimento da receita</span><div class="sufixo"><input name="rendimento" id="rendimento" class="num" inputmode="decimal" value="{{ p.rendimento|num if p else 12 }}"><i>un</i></div></label>
-      <label class="campo hidden" id="campo-kit"><span>Brownies no kit</span><div class="sufixo"><input name="sabores_por_kit" class="num" type="number" min="1" max="24" value="{{ p.sabores_por_kit if p and p.sabores_por_kit else 2 }}"><i>un</i></div></label>
+
+    <label class="campo" id="campo-rend"><span>Rendimento da receita</span><div class="sufixo"><input name="rendimento" id="rendimento" class="num" inputmode="decimal" value="{{ p.rendimento|num if p else 12 }}"><i>un</i></div></label>
+
+    <div id="bloco-montado" class="hidden">
+      <h3>Brownies fixos</h3>
+      <p class="muted" style="font-size:13px;margin:4px 0 10px">Os que entram sempre. Ex.: a torta leva 16 Tradicional.</p>
+      <div class="itens" id="comps">
+        <div class="item-linha ficha-linha item-cab"><span>Brownie</span><span>Quantidade</span><span class="so-desk num">Custo</span><span></span></div>
+      </div>
+      <button type="button" class="btn ghost" id="add-comp" style="justify-self:start;margin-top:6px"><svg><use href="#i-mais"/></svg>Adicionar brownie</button>
+
+      <label class="campo mt"><span>Sabores à escolha do cliente</span>
+        <div class="sufixo"><input name="sabores_por_kit" id="sabores" class="num" type="number" min="0" max="24" value="{{ p.sabores_por_kit if p else 0 }}"><i>un</i></div>
+        <span class="dica">Quantos brownies o cliente escolhe na hora da venda (Dupla: 2). Use 0 se não houver escolha.</span>
+      </label>
     </div>
 
     <h3 class="mt" id="tit-ficha">Ficha técnica</h3>
@@ -43,15 +57,15 @@
     <div class="card resumo-lateral">
       <h2 style="margin-bottom:8px">Custo e margem</h2>
       <div class="linha"><span class="muted" id="rot-lote">Custo da receita</span><span id="c-lote">—</span></div>
+      <div class="linha" id="linha-fixos"><span class="muted">Brownies fixos</span><span id="c-fixos">—</span></div>
+      <div class="linha" id="linha-sabores"><span class="muted">Sabores à escolha (média)</span><span id="c-sabores">—</span></div>
       <div class="linha total"><span>Custo por unidade</span><span id="c-unit">—</span></div>
       <div class="linha"><span class="muted">Margem bruta</span><span id="c-margem">—</span></div>
       <div id="c-canais"></div>
-      {% if p and p.custo_medio and not p.sabores_por_kit %}
+      {% if p and p.custo_medio and not montado %}
         <p class="muted" style="font-size:13px;margin-top:10px">Custo médio real das últimas produções: <b>{{ p.custo_medio|round|int|brl }}</b> por unidade.</p>
       {% endif %}
-      {% if p and p.sabores_por_kit %}
-        <p class="muted" style="font-size:13px;margin-top:10px">Inclui a média de custo dos sabores. Na venda, vale o custo real de cada sabor escolhido.</p>
-      {% endif %}
+      <p class="muted hidden" id="nota-montado" style="font-size:13px;margin-top:10px">Os brownies entram pelo custo médio de cada um. Os sabores à escolha entram pela média; na venda vale o custo real do sabor escolhido.</p>
     </div>
   </aside>
 </form>
@@ -66,26 +80,51 @@
     <button type="button" class="btn-x" data-remover title="Remover">×</button>
   </div>
 </template>
+<template id="tpl-comp">
+  <div class="item-linha ficha-linha" data-comp>
+    <select name="comp_produto" data-brownie><option value="">Escolha…</option>
+      {% for b in brownies %}<option value="{{ b.id }}">{{ b.nome }}</option>{% endfor %}
+    </select>
+    <div class="sufixo"><input name="comp_qtd" class="num" inputmode="decimal" data-qtd><i>un</i></div>
+    <span class="num so-desk muted" data-custo>—</span>
+    <button type="button" class="btn-x" data-remover title="Remover">×</button>
+  </div>
+</template>
 {% include "estoque/_dialog_ajuste.html" %}
 {% endblock %}
 
 {% block scripts %}
 <script>
 const INSUMOS = Object.fromEntries({{ dados_json|safe }}.map(i => [i.id, i]));
+const BROWNIES = Object.fromEntries({{ brownies_json|safe }}.map(b => [b.id, b]));
 const CANAIS = {{ canais_json|safe }};
 const FICHA = {{ ficha|map(attribute='insumo_id')|list|tojson }};
 const QTDS = {{ ficha|map(attribute='quantidade')|list|tojson }};
-const KIT_EXTRA = {{ ((teorico - custo_lote) if p and p.sabores_por_kit else 0)|tojson }};
+const COMPS = {{ componentes|tojson }};
+const SABOR_MEDIO = {{ custo_sabor_medio|tojson }};
 const box = document.getElementById('ficha');
+const compBox = document.getElementById('comps');
 const ehKit = document.getElementById('eh-kit');
 const $ = s => document.querySelector(s);
+const numFmt = q => Number(q).toLocaleString('pt-BR', { maximumFractionDigits: 3 });
 
 function linha(id, q) {
   const n = $('#tpl-ficha').content.firstElementChild.cloneNode(true);
   box.appendChild(n);
   const sel = n.querySelector('[data-insumo]');
   if (id) sel.value = id;
-  if (q != null) n.querySelector('[data-qtd]').value = Number(q).toLocaleString('pt-BR', { maximumFractionDigits: 3 });
+  if (q != null) n.querySelector('[data-qtd]').value = numFmt(q);
+  sel.addEventListener('change', calc);
+  n.querySelector('[data-qtd]').addEventListener('input', calc);
+  n.querySelector('[data-remover]').addEventListener('click', () => { n.remove(); calc(); });
+  return n;
+}
+function comp(id, q) {
+  const n = $('#tpl-comp').content.firstElementChild.cloneNode(true);
+  compBox.appendChild(n);
+  const sel = n.querySelector('[data-brownie]');
+  if (id) sel.value = id;
+  if (q != null) n.querySelector('[data-qtd]').value = numFmt(q);
   sel.addEventListener('change', calc);
   n.querySelector('[data-qtd]').addEventListener('input', calc);
   n.querySelector('[data-remover]').addEventListener('click', () => { n.remove(); calc(); });
@@ -94,10 +133,16 @@ function linha(id, q) {
 function calc() {
   const kit = ehKit.checked;
   $('#campo-rend').classList.toggle('hidden', kit);
-  $('#campo-kit').classList.toggle('hidden', !kit);
-  $('#tit-ficha').textContent = kit ? 'Embalagem do kit' : 'Ficha técnica';
-  $('#cab-qtd').textContent = kit ? 'Quantidade por kit' : 'Quantidade por receita';
-  $('#rot-lote').textContent = kit ? 'Embalagem' : 'Custo da receita';
+  $('#bloco-montado').classList.toggle('hidden', !kit);
+  $('#linha-fixos').classList.toggle('hidden', !kit);
+  $('#linha-sabores').classList.toggle('hidden', !kit);
+  $('#nota-montado').classList.toggle('hidden', !kit);
+  $('#tit-ficha').textContent = kit ? 'Insumos por unidade (caixa, cobertura, confeitos…)' : 'Ficha técnica';
+  $('#cab-qtd').textContent = kit ? 'Quantidade por unidade' : 'Quantidade por receita';
+  $('#rot-lote').textContent = kit ? 'Insumos' : 'Custo da receita';
+  $('#sub-produto').textContent = kit
+    ? 'Montado na venda: os brownies prontos e os insumos abaixo saem do estoque a cada unidade vendida.'
+    : 'A ficha técnica é a receita de um lote. O custo por unidade é o custo do lote dividido pelo rendimento.';
   let lote = 0;
   box.querySelectorAll('[data-item]').forEach(n => {
     const i = INSUMOS[n.querySelector('[data-insumo]').value];
@@ -107,10 +152,22 @@ function calc() {
     lote += c;
     n.querySelector('[data-custo]').textContent = i && q ? Luv.brl(c) : '—';
   });
+  let fixos = 0;
+  compBox.querySelectorAll('[data-comp]').forEach(n => {
+    const b = BROWNIES[n.querySelector('[data-brownie]').value];
+    const q = Luv.numero(n.querySelector('[data-qtd]').value) || 0;
+    const c = b ? b.custo * q : 0;
+    fixos += c;
+    n.querySelector('[data-custo]').textContent = b && q ? Luv.brl(c) : '—';
+  });
+  const nSabores = parseInt($('#sabores').value, 10) || 0;
+  const sabores = kit ? SABOR_MEDIO * nSabores : 0;
   const rend = kit ? 1 : (Luv.numero($('#rendimento').value) || 1);
-  const unit = lote / rend + (kit ? KIT_EXTRA : 0);
+  const unit = kit ? lote + fixos + sabores : lote / rend;
   const preco = Luv.centavos(document.querySelector('[name=preco]').value) || 0;
   $('#c-lote').textContent = Luv.brl(lote);
+  $('#c-fixos').textContent = Luv.brl(fixos);
+  $('#c-sabores').textContent = Luv.brl(sabores);
   $('#c-unit').textContent = unit ? Luv.brl(unit) : '—';
   $('#c-margem').textContent = preco && unit ? ((preco - unit) / preco * 100).toFixed(0) + '%' : '—';
   $('#c-canais').innerHTML = CANAIS.map(c => {
@@ -120,10 +177,14 @@ function calc() {
 }
 FICHA.forEach((id, k) => linha(id, QTDS[k]));
 if (!FICHA.length && Object.keys(INSUMOS).length) linha();
+COMPS.forEach(c => comp(c.id, c.quantidade));
+if (!COMPS.length) comp();
 const add = document.getElementById('add-ficha');
 if (add) add.addEventListener('click', () => { linha().querySelector('select').focus(); });
+document.getElementById('add-comp').addEventListener('click', () => { comp().querySelector('select').focus(); });
 ehKit.addEventListener('change', calc);
 $('#rendimento').addEventListener('input', calc);
+$('#sabores').addEventListener('input', calc);
 document.querySelector('[name=preco]').addEventListener('input', calc);
 calc();
 </script>

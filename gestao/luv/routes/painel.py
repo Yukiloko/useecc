@@ -46,7 +46,7 @@ def index():
 
     alertas = estoque.lista_de_compras(conn)
     zerados = conn.execute(
-        "SELECT nome FROM produtos WHERE ativo = 1 AND sabores_por_kit = 0 AND estoque <= 0 ORDER BY nome"
+        "SELECT nome FROM produtos WHERE ativo = 1 AND montado = 0 AND estoque <= 0 ORDER BY nome"
     ).fetchall()
 
     grafico_resultado = charts.barras(

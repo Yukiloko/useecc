@@ -17,7 +17,9 @@ def registrar_venda(conn, data, canal_id, itens, desconto=0, comissao=None, clie
                     observacao=None, recebido=None, baixar_estoque=True):
     """itens: [{"produto_id", "quantidade", "preco_unitario" (centavos, opcional), "sabores": [produto_id]}]
 
-    Kits (sabores_por_kit > 0) precisam da lista de sabores: um id por brownie do kit.
+    Produtos montados (kits, tortas) baixam na venda os insumos da ficha, os brownies fixos
+    (ex.: 16 Tradicional na torta) e os sabores escolhidos, um id por brownie, quando
+    sabores_por_kit > 0.
     baixar_estoque=False: venda de antes do controle de estoque. Entra na receita, no CMV
     (pelo custo da ficha) e no caixa, mas não mexe no estoque, que já foi contado.
     """
@@ -41,8 +43,8 @@ def registrar_venda(conn, data, canal_id, itens, desconto=0, comissao=None, clie
             if len(sabores) != p["sabores_por_kit"]:
                 raise ValueError(f"Escolha os {p['sabores_por_kit']} sabores de {p['nome']}.")
             for s in sabores:
-                sp = conn.execute("SELECT sabores_por_kit FROM produtos WHERE id = ?", (s,)).fetchone()
-                if sp is None or sp["sabores_por_kit"]:
+                sp = conn.execute("SELECT montado FROM produtos WHERE id = ?", (s,)).fetchone()
+                if sp is None or sp["montado"]:
                     raise ValueError("Sabor inválido no kit.")
         linhas.append((p, it["quantidade"], preco, sabores))
     if not linhas:
@@ -63,7 +65,7 @@ def registrar_venda(conn, data, canal_id, itens, desconto=0, comissao=None, clie
     unidades = 0.0
     afetados = set()
     for p, q, preco, sabores in linhas:
-        if p["sabores_por_kit"]:
+        if p["montado"]:
             custo_kit = 0.0
             for linha in estoque.ficha(conn, p["id"]):
                 if baixar_estoque:
@@ -79,6 +81,14 @@ def registrar_venda(conn, data, canal_id, itens, desconto=0, comissao=None, clie
                     estoque.movimentar(conn, data, "produto", s, "venda", -q, c, "venda", venda_id)
                     afetados.add(("produto", s))
                 custo_kit += c
+            for comp in estoque.componentes(conn, p["id"]):
+                c = estoque.custo_unitario_produto(conn, comp["id"])
+                if baixar_estoque:
+                    estoque.movimentar(conn, data, "produto", comp["id"], "venda", -comp["quantidade"] * q,
+                                       c, "venda", venda_id)
+                    afetados.add(("produto", comp["id"]))
+                custo_kit += c * comp["quantidade"]
+                unidades += q * comp["quantidade"]
             custo_unit = custo_kit
             unidades += q * len(sabores)
         else:
